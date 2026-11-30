@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  
+  body {
+    @apply bg-[#FAFAFA] text-[#121212];
+  }
+}
+
+@layer utilities {
+  .brand-glow {
+    box-shadow: 0 0 80px rgba(23, 70, 111, 0.25);
+  }
+
+  .brand-gradient {
+    background: radial-gradient(
+      ellipse at center,
+      rgba(23, 70, 111, 0.45) 0%,
+      rgba(221, 209, 43, 0.12) 45%,
+      transparent 70%
+    );
+  }
+
+  .accent-glow {
+    box-shadow: 0 0 60px rgba(221, 209, 43, 0.25);
+  }
+}

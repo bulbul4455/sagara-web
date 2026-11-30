@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Next.js
+.next/
+.next/**/*
+out/
+build/
+
+# Database (backup separately)
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# Keep schema
+!data/schema.sql
+
+# Environment variables
+.env
+.env.local
+.env*.local
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Temporary files
+*.save
+*.tmp
+*.bak
+
+# Kiro
+.kiro/
+
+# Build artifacts
+tsconfig.tsbuildinfo
+
+# Backups folder (synced separately)
+backups/*.db
+!backups/.gitkeep
