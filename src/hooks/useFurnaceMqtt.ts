@@ -154,6 +154,7 @@ export function useFurnaceMqtt() {
   const [pendingCommand, setPendingCommandState] = useState<PendingCommand | null>(null)
   const [feedback, setFeedback] = useState<CommandFeedback | null>(null)
   const [lastAck, setLastAck] = useState<CommandAck | null>(null)
+  const [awaitingStartTelemetry, setAwaitingStartTelemetry] = useState(false)
   const [connectionError, setConnectionError] = useState<string | null>(null)
 
   const clientRef = useRef<MqttClientLike | null>(null)
@@ -325,6 +326,7 @@ export function useFurnaceMqtt() {
 
         if (topic === TOPICS.telemetry) {
           setTelemetry(data as Telemetry)
+          setAwaitingStartTelemetry(false)
           return
         }
 
@@ -354,6 +356,8 @@ export function useFurnaceMqtt() {
           setLastAck(ack)
 
           if (ack.success) {
+            // The ESP32 acknowledges Start before publishing its new job state.
+            if (pending.action === 'start') setAwaitingStartTelemetry(true)
             setFeedback({
               type: 'success',
               message: `Perintah "${actionLabel(pending.action)}" berhasil dikonfirmasi ESP32.`,
@@ -451,6 +455,7 @@ export function useFurnaceMqtt() {
     pendingCommand,
     feedback,
     lastAck,
+    awaitingStartTelemetry,
     sendCommand,
     clearFeedback,
     // derived guard

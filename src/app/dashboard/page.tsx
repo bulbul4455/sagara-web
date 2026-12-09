@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import { 
   Power, PowerOff, Gauge, Play,
   CheckCircle, XCircle, Loader2, History,
-  LogOut, Wifi, WifiOff
+  LogOut
 } from 'lucide-react'
 import Logo from '@/components/Logo'
 
@@ -49,6 +49,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
     telemetry,
     alarms,
     pendingCommand,
+    awaitingStartTelemetry,
     feedback,
     sendCommand,
     clearFeedback,
@@ -61,7 +62,6 @@ function DashboardContent({ role, user, onSignOut }: any) {
   
   // Timer lokal interpolasi (real-time countdown per 1s)
   const [localTimerRemaining, setLocalTimerRemaining] = useState<number | null>(null)
-  const [lastTimerSync, setLastTimerSync] = useState<number>(0)
 
   // Jangan timpa input timer yang sedang diedit user.
   const timerInputTouched = useRef(false)
@@ -69,6 +69,9 @@ function DashboardContent({ role, user, onSignOut }: any) {
   const webMode = telemetry?.mode === 'web'
   const pendingAction = pendingCommand?.action
   const canRunCommand = canControl && webMode
+  const jobActive = telemetry?.jobActive ?? (telemetry?.processState === 'running' || telemetry?.processState === 'paused')
+  const heatingLocked = pendingAction === 'start' || awaitingStartTelemetry || jobActive
+  const canChangeMode = canControl && !!telemetry && !heatingLocked
 
   useEffect(() => {
     if (telemetry?.targetTemp) {
@@ -91,20 +94,19 @@ function DashboardContent({ role, user, onSignOut }: any) {
     if (!telemetry) return
     
     // Jika timer aktif atau menunggu setpoint, tampilkan countdown
-    if (telemetry.timerRemaining > 0) {
+    if (telemetry.timerRemaining >= 0) {
       setLocalTimerRemaining(telemetry.timerRemaining)
-      setLastTimerSync(Date.now())
     } else {
       setLocalTimerRemaining(null)
     }
-  }, [telemetry?.timerRemaining, telemetry?.timerWaitingForSetpoint])
+  }, [telemetry?.timerRemaining, telemetry?.timerWaitingForSetpoint, telemetry?.processState])
   
   // Interpolasi lokal timer per 1 detik (smooth countdown)
   // Hanya interpolasi jika timer aktif (tidak sedang menunggu setpoint)
   useEffect(() => {
     if (localTimerRemaining === null || localTimerRemaining <= 0) return
     if (telemetry?.timerWaitingForSetpoint) return // jangan countdown saat menunggu
-    if (telemetry?.processState === 'paused') return // timer dibekukan saat jeda
+    if (telemetry?.processState !== 'running') return
     
     const interval = setInterval(() => {
       setLocalTimerRemaining(prev => {
@@ -173,7 +175,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
   }
 
   const handleModeChange = (mode: 'manual' | 'web') => {
-    if (!canControl || telemetry?.mode === mode) return
+    if (!canChangeMode || telemetry?.mode === mode) return
     sendCommand('setMode', { mode })
   }
 
@@ -196,8 +198,6 @@ function DashboardContent({ role, user, onSignOut }: any) {
       operatorEmail: user?.email,
     })
     
-    // Optimistic UI update untuk feedback instan
-    setLocalTimerRemaining(seconds > 0 ? seconds : null)
     showToast(`Memulai pemanasan ke ${target}°C${seconds > 0 ? ` dengan timer ${minutes} menit` : ' (kontinu)'}`, 'info')
   }
 
@@ -211,8 +211,6 @@ function DashboardContent({ role, user, onSignOut }: any) {
     if (!canRunCommand) return
     sendCommand('stop')
     
-    // Optimistic UI update
-    setLocalTimerRemaining(null)
     showToast('Proses dihentikan', 'info')
   }
 
@@ -232,7 +230,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
     <div className="min-h-screen bg-[#FAFAFA]">
       {/* Header */}
       <header className="bg-white border-b border-black/5 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap gap-y-2 items-center justify-between">
           <div className="flex items-center gap-3">
             <Logo size={40} showText={false} priority />
             <div>
@@ -263,66 +261,26 @@ function DashboardContent({ role, user, onSignOut }: any) {
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
         {/* Page Title */}
         <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-3xl md:text-4xl font-normal font-serif tracking-normal text-neutral-900 leading-[1.15]">
+            <h1 className="text-4xl lg:text-5xl font-normal font-serif tracking-normal text-neutral-900 leading-[1.15]">
               Kontrol Furnace
             </h1>
             <p className="mt-2 text-sm text-black/60 font-sans">
               Monitoring dan kendali tungku listrik pengering genteng secara real-time.
             </p>
           </div>
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium ${
-              brokerConnected
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                : brokerState === 'connecting'
-                  ? 'bg-amber-50 border-amber-200 text-amber-700'
-                  : 'bg-red-50 border-red-200 text-red-600'
-            }`}
-            title={connectionError || undefined}
-          >
-            <span className={`w-2 h-2 rounded-full ${
-              brokerConnected ? 'bg-emerald-500' : brokerState === 'connecting' ? 'bg-amber-500' : 'bg-red-500'
-            }`} />
-            MQTT {brokerConnected ? 'Connected' : brokerState === 'connecting' ? 'Connecting…' : 'Disconnected'}
+          <div className="flex flex-wrap gap-2">
+            <ConnectionBadge label={`ESP32 · ${esp32Online ? 'Online' : 'Offline'}`} tone={esp32Online ? 'green' : 'red'} />
+            <ConnectionBadge label={`Sensor Suhu · ${telemetry?.sensorOk ? 'OK' : 'Error'}`} tone={telemetry?.sensorOk ? 'green' : 'red'} />
+            <ConnectionBadge
+              label={`MQTT ${brokerConnected ? 'Connected' : brokerState === 'connecting' ? 'Connecting…' : 'Disconnected'}`}
+              tone={brokerConnected ? 'green' : brokerState === 'connecting' ? 'amber' : 'red'}
+              title={connectionError || undefined}
+            />
           </div>
-        </div>
-
-        {/* Status Bar */}
-        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
-          <StatusCard
-            icon={esp32Online ? <Wifi className="w-5 h-5" /> : <WifiOff className="w-5 h-5" />}
-            label="Koneksi ESP32"
-            value={esp32Online ? 'Online' : 'Offline'}
-            status={esp32Online ? 'success' : 'error'}
-          />
-          <StatusCard
-            icon={<CheckCircle className="w-5 h-5" />}
-            label="Sensor Suhu"
-            value={telemetry?.sensorOk ? 'OK' : 'Error'}
-            status={telemetry?.sensorOk ? 'success' : 'error'}
-          />
-          <StatusCard
-            icon={<Power className="w-5 h-5" />}
-            label="Heater"
-            value={telemetry?.heaterOn ? 'ON' : 'OFF'}
-            status={telemetry?.heaterOn ? 'info' : 'default'}
-          />
-          <StatusCard
-            icon={<Power className="w-5 h-5" />}
-            label="Mode"
-            value={telemetry?.mode === 'web' ? 'Web' : 'Manual'}
-            status={telemetry?.mode === 'web' ? 'info' : 'default'}
-          />
-          <StatusCard
-            icon={<Gauge className="w-5 h-5" />}
-            label="Status Proses"
-            value={telemetry?.processState || 'idle'}
-            status={getProcessStateStatus(telemetry?.processState)}
-          />
         </div>
 
         {feedback && (
@@ -363,14 +321,11 @@ function DashboardContent({ role, user, onSignOut }: any) {
           </div>
         )}
 
-        {/* Main Metrics Grid: Timer (dominant) + Duty Cycle */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-          {/* Timer - Lebih lebar & dominan */}
-          <div className="lg:col-span-2 bg-white border border-black/5 rounded-3xl p-8">
-            <div className="flex items-center justify-between">
-              <div className="flex-1">
-                <div className="text-sm text-black/60 mb-2">Timer Pengeringan</div>
-                <div className="text-5xl md:text-6xl font-bold font-sans tabular-nums text-brand-600">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_2rem_auto]">
+          <div className="flex flex-col bg-white border border-black/5 rounded-3xl p-6 sm:p-8 lg:row-span-2">
+            <h2 className="text-lg font-medium">Timer Pengeringan</h2>
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 pt-5">
+                <div className="text-4xl sm:text-5xl xl:text-6xl font-bold font-sans tabular-nums text-brand-600">
                   {localTimerRemaining !== null && localTimerRemaining >= 0
                     ? formatTimerDisplay(localTimerRemaining)
                     : telemetry?.processState === 'running' && telemetry?.timerRemaining === -1
@@ -378,7 +333,6 @@ function DashboardContent({ role, user, onSignOut }: any) {
                       : '--:--'
                   }
                 </div>
-              </div>
               <div>
                 {telemetry?.processState === 'paused' ? (
                   <div className="px-4 py-2 bg-amber-50 border border-amber-200 text-amber-700 rounded-xl text-sm font-medium">
@@ -392,7 +346,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                   </div>
                 ) : localTimerRemaining !== null && localTimerRemaining >= 0 ? (
                   <div className="px-4 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-sm font-medium">
-                    Menghitung Mundur
+                    Running
                   </div>
                 ) : telemetry?.processState === 'running' && telemetry?.timerRemaining === -1 ? (
                   <div className="px-4 py-2 bg-blue-50 border border-blue-200 text-blue-700 rounded-xl text-sm font-medium">
@@ -400,30 +354,33 @@ function DashboardContent({ role, user, onSignOut }: any) {
                   </div>
                 ) : (
                   <div className="px-4 py-2 bg-black/5 text-black/60 rounded-xl text-sm font-medium">
-                    Standby
+                    {telemetry?.processState === 'complete' ? 'Finished' : 'Standby'}
                   </div>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Duty Cycle - Lebih ramping */}
-          <div className="lg:col-span-1 bg-white border border-black/5 rounded-3xl p-6">
-            <div className="inline-flex p-3 rounded-xl mb-4 text-green-600 bg-green-50">
-              <Gauge className="w-8 h-8" />
+          <div className="grid gap-3 min-[480px]:grid-cols-[1.4fr_1fr] lg:col-start-2 lg:row-start-1">
+            <div className="flex items-center gap-4 rounded-3xl border border-black/5 bg-white p-5">
+              <div className="shrink-0 rounded-xl bg-green-50 p-3 text-green-600">
+                <Gauge className="w-8 h-8" />
+              </div>
+              <div>
+                <h2 className="text-base text-black/60">Duty Cycle SSR</h2>
+                <div className="my-1 text-3xl xl:text-4xl font-bold tabular-nums">{telemetry?.duty?.toFixed(1) || '0.0'}%</div>
+                <div className="text-xs text-black/60">{telemetry?.heaterOn ? 'Heater ON' : 'Heater OFF'}</div>
+              </div>
             </div>
-            <div className="text-sm text-black/60 mb-1">Duty Cycle SSR</div>
-            <div className="text-3xl font-bold font-sans tabular-nums">{telemetry?.duty?.toFixed(1) || '0.0'}%</div>
-            <div className="text-xs text-black/60 mt-2">
-              {telemetry?.heaterOn ? 'Heater ON' : 'Heater OFF'}
+            <div className="grid gap-3">
+              <StatusCard icon={<Gauge className="w-5 h-5" />} label="Status Proses" value={telemetry?.processState || 'idle'} status={getProcessStateStatus(telemetry?.processState)} />
+              <StatusCard icon={<Power className="w-5 h-5" />} label="Heater" value={telemetry?.heaterOn ? 'ON' : 'OFF'} status={telemetry?.heaterOn ? 'info' : 'default'} />
             </div>
           </div>
-        </div>
 
-        <div className="grid md:grid-cols-2 gap-6">
           {/* Control Panel */}
-          <div className="bg-white border border-black/5 rounded-3xl p-6">
-            <h2 className="text-2xl font-normal font-serif tracking-normal mb-6">Panel Kontrol</h2>
+          <div className="bg-white border border-black/5 rounded-3xl p-5 sm:p-6 lg:col-start-1 lg:row-start-3">
+            <h2 className="text-3xl xl:text-4xl font-normal font-serif tracking-normal mb-4">Panel Kontrol</h2>
 
             <div className="space-y-4">
               {/* Mode Toggle - Segmented Control */}
@@ -432,7 +389,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                 <div className="flex bg-black/5 rounded-xl p-1">
                   <button
                     onClick={() => handleModeChange('manual')}
-                    disabled={!canControl || telemetry?.mode === 'manual'}
+                    disabled={!canChangeMode || telemetry?.mode === 'manual'}
                     className={`flex-1 py-2.5 rounded-lg font-semibold transition-all disabled:cursor-not-allowed ${
                       telemetry?.mode === 'manual'
                         ? 'bg-white text-black shadow-sm'
@@ -443,7 +400,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                   </button>
                   <button
                     onClick={() => handleModeChange('web')}
-                    disabled={!canControl || telemetry?.mode === 'web'}
+                    disabled={!canChangeMode || telemetry?.mode === 'web'}
                     className={`flex-1 py-2.5 rounded-lg font-semibold transition-all disabled:cursor-not-allowed ${
                       telemetry?.mode === 'web'
                         ? 'bg-white text-black shadow-sm'
@@ -453,6 +410,11 @@ function DashboardContent({ role, user, onSignOut }: any) {
                     Web Control
                   </button>
                 </div>
+                {heatingLocked && (
+                  <p className="mt-1 text-xs text-black/60">
+                    Mode terkunci sampai pemanasan selesai atau dihentikan.
+                  </p>
+                )}
               </div>
 
               {/* Resume banner: shown after reboot or an automatic pause. */}
@@ -471,37 +433,6 @@ function DashboardContent({ role, user, onSignOut }: any) {
                 </div>
               )}
 
-              {/* Primary Action Buttons */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                {telemetry?.processState === 'paused' ? (
-                  <button
-                    onClick={handleResume}
-                    disabled={!canRunCommand}
-                    className="py-3 bg-emerald-600 text-white font-semibold rounded-xl shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
-                  >
-                    {pendingAction === 'resume' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
-                    Resume
-                  </button>
-                ) : (
-                  <button
-                    onClick={handleStart}
-                    disabled={!canRunCommand || telemetry?.processState === 'running'}
-                    className="py-3 bg-emerald-600 text-white font-semibold rounded-xl shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
-                  >
-                    {pendingAction === 'start' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Power className="w-5 h-5" />}
-                    Mulai Pemanasan
-                  </button>
-                )}
-                <button
-                  onClick={handleStop}
-                  disabled={!canRunCommand}
-                  className="py-3 bg-rose-600 text-white font-semibold rounded-xl shadow-md hover:bg-rose-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
-                >
-                  {pendingAction === 'stop' ? <Loader2 className="w-5 h-5 animate-spin" /> : <PowerOff className="w-5 h-5" />}
-                  Stop / Emergency
-                </button>
-              </div>
-
               {/* Secondary Controls */}
               <div className="pt-2 space-y-3 border-t border-black/5">
                 {/* Target Temperature */}
@@ -514,7 +445,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                       max="60"
                       value={targetInput}
                       onChange={(e) => setTargetInput(e.target.value)}
-                      className="flex-1 px-3 py-2 text-sm border border-black/10 rounded-lg focus:outline-none focus:border-brand-600"
+                      className="min-w-0 flex-1 px-3 py-2 text-sm border border-black/10 rounded-lg focus:outline-none focus:border-brand-600"
                       placeholder="55"
                     />
                     <button
@@ -549,25 +480,56 @@ function DashboardContent({ role, user, onSignOut }: any) {
                   </div>
                 </div>
               </div>
+
+              {/* Primary Action Buttons */}
+              <div className="grid min-[420px]:grid-cols-2 gap-3 pt-2">
+                {telemetry?.processState === 'paused' ? (
+                  <button
+                    onClick={handleResume}
+                    disabled={!canRunCommand}
+                    className="py-3 bg-emerald-600 text-white font-semibold rounded-xl shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
+                  >
+                    {pendingAction === 'resume' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
+                    Resume
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleStart}
+                    disabled={!canRunCommand || heatingLocked}
+                    className="py-3 bg-emerald-600 text-white font-semibold rounded-xl shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
+                  >
+                    {pendingAction === 'start' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Power className="w-5 h-5" />}
+                    Mulai Pemanasan
+                  </button>
+                )}
+                <button
+                  onClick={handleStop}
+                  disabled={!canRunCommand}
+                  className="py-3 bg-rose-600 text-white font-semibold rounded-xl shadow-md hover:bg-rose-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
+                >
+                  {pendingAction === 'stop' ? <Loader2 className="w-5 h-5 animate-spin" /> : <PowerOff className="w-5 h-5" />}
+                  Stop / Emergency
+                </button>
+              </div>
             </div>
           </div>
 
           {/* Real-Time Temperature Chart */}
-          <div className="bg-white border border-black/5 rounded-3xl p-6">
-            <h2 className="text-2xl font-normal font-serif tracking-normal mb-6">Grafik Suhu Real-Time</h2>
+          <div className="flex flex-col min-w-0 bg-white border border-black/5 rounded-3xl p-5 sm:p-6 lg:col-start-2 lg:row-start-2 lg:row-span-2">
+            <h2 className="text-3xl xl:text-4xl font-normal font-serif tracking-normal mb-5">Grafik Suhu Real-Time</h2>
             
-            <div className="space-y-4">
+            <div className="flex flex-1 flex-col gap-6">
               {/* Current Values */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <div className="text-xs text-black/60 mb-1">Suhu Aktual</div>
-                  <div className="text-3xl font-bold font-sans tabular-nums text-[#FF4D00]">
+                  <div className="text-3xl sm:text-5xl font-bold font-sans tabular-nums text-[#FF4D00]">
                     {telemetry?.sensorOk ? `${telemetry.temp.toFixed(1)}°C` : '--'}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-black/60 mb-1">Target Suhu</div>
-                  <div className="text-3xl font-bold font-sans tabular-nums text-brand-600">
+                  <div className="text-3xl sm:text-5xl font-bold font-sans tabular-nums text-brand-600">
                     {telemetry?.targetTemp?.toFixed(1) || '0.0'}°C
                   </div>
                 </div>
@@ -575,7 +537,8 @@ function DashboardContent({ role, user, onSignOut }: any) {
 
               {/* Chart */}
               <TempChart 
-                currentTemp={telemetry?.sensorOk ? (telemetry?.temp ?? 0) : 0}
+                currentTemp={telemetry?.sensorOk ? telemetry.temp : null}
+                sampleTime={telemetry?.timestamp}
                 targetTemp={telemetry?.targetTemp || 0}
               />
             </div>
@@ -583,6 +546,20 @@ function DashboardContent({ role, user, onSignOut }: any) {
         </div>
       </div>
     </div>
+  )
+}
+
+function ConnectionBadge({ label, tone, title }: { label: string; tone: 'green' | 'red' | 'amber'; title?: string }) {
+  const colors = {
+    green: 'border-green-200 bg-green-50 text-green-700',
+    red: 'border-red-200 bg-red-50 text-red-700',
+    amber: 'border-amber-200 bg-amber-50 text-amber-700',
+  }
+  return (
+    <span title={title} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ${colors[tone]}`}>
+      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
+      {label}
+    </span>
   )
 }
 
@@ -633,51 +610,58 @@ function getProcessStateStatus(state?: string) {
   return 'default'
 }
 
-function TempChart({ currentTemp, targetTemp }: { currentTemp: number; targetTemp: number }) {
-  const [history, setHistory] = useState<number[]>([])
-  const maxPoints = 60
+function TempChart({ currentTemp, targetTemp, sampleTime }: { currentTemp: number | null; targetTemp: number; sampleTime?: number }) {
+  const [history, setHistory] = useState<{ time: number; temp: number }[]>([])
+  const [now, setNow] = useState(Date.now)
+  const windowMs = 60_000
 
   useEffect(() => {
-    setHistory(prev => {
-      const newHistory = [...prev, currentTemp]
-      return newHistory.slice(-maxPoints)
-    })
-  }, [currentTemp])
+    if (currentTemp === null) return
+    const time = Date.now()
+    setNow(time)
+    setHistory(prev => [...prev.filter(point => point.time > time - windowMs), { time, temp: currentTemp }])
+  }, [currentTemp, sampleTime])
 
-  if (history.length === 0) return null
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(interval)
+  }, [])
 
+  const visible = history.filter(point => point.time >= now - windowMs)
+  const temperatures = visible.map(point => point.temp)
   const width = 400
-  const height = 200
+  const height = 245
   const padding = { top: 20, right: 20, bottom: 30, left: 40 }
   const chartWidth = width - padding.left - padding.right
   const chartHeight = height - padding.top - padding.bottom
 
-  const minTemp = Math.max(20, Math.min(...history, targetTemp) - 5)
-  const maxTemp = Math.max(...history, targetTemp, 85) + 5
+  const minTemp = Math.min(20, ...temperatures, targetTemp > 0 ? targetTemp : 20)
+  const maxTemp = Math.max(...temperatures, targetTemp, 85) + 5
 
-  const xScale = (i: number) => padding.left + (i / (maxPoints - 1)) * chartWidth
+  const xScale = (time: number) => padding.left + ((time - now + windowMs) / windowMs) * chartWidth
   const yScale = (temp: number) => {
     const normalized = (temp - minTemp) / (maxTemp - minTemp)
     return padding.top + chartHeight - normalized * chartHeight
   }
 
-  const pathData = history
-    .map((temp, i) => {
-      const x = xScale(i)
+  const pathData = visible
+    .map(({ time, temp }, i) => {
+      const x = xScale(time)
       const y = yScale(temp)
       return i === 0 ? `M ${x} ${y}` : `L ${x} ${y}`
     })
     .join(' ')
 
-  const areaData = history.length > 0 
-    ? `${pathData} L ${xScale(history.length - 1)} ${padding.top + chartHeight} L ${padding.left} ${padding.top + chartHeight} Z`
+  const latest = visible[visible.length - 1]
+  const areaData = latest
+    ? `${pathData} L ${xScale(latest.time)} ${padding.top + chartHeight} L ${xScale(visible[0].time)} ${padding.top + chartHeight} Z`
     : ''
 
   const targetY = yScale(targetTemp)
 
   return (
-    <div className="w-full overflow-hidden">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
+    <div className="flex flex-1 items-center w-full overflow-hidden">
+      <svg role="img" aria-label="Grafik suhu dalam 60 detik terakhir" viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
         <defs>
           <linearGradient id="tempGradient" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stopColor="#FF4D00" stopOpacity="0.3" />
@@ -702,7 +686,7 @@ function TempChart({ currentTemp, targetTemp }: { currentTemp: number; targetTem
         })}
 
         {/* Target line */}
-        <line
+        {targetTemp > 0 && <line
           x1={padding.left}
           y1={targetY}
           x2={padding.left + chartWidth}
@@ -711,7 +695,7 @@ function TempChart({ currentTemp, targetTemp }: { currentTemp: number; targetTem
           strokeWidth="2"
           strokeDasharray="4 4"
           opacity="0.6"
-        />
+        />}
 
         {/* Area fill */}
         {areaData && (
@@ -732,10 +716,10 @@ function TempChart({ currentTemp, targetTemp }: { currentTemp: number; targetTem
         />
 
         {/* Current point */}
-        {history.length > 0 && (
+        {latest && (
           <circle
-            cx={xScale(history.length - 1)}
-            cy={yScale(history[history.length - 1])}
+            cx={xScale(latest.time)}
+            cy={yScale(latest.temp)}
             r="4"
             fill="#FF4D00"
             stroke="white"
