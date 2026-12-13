@@ -17,9 +17,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import mqtt from 'mqtt'
 import Database from 'better-sqlite3'
+import { completionPush } from './completion-push.mjs'
 
 const TOPIC_JOB_COMPLETE = 'furnace/job/complete'
 const TOPIC_JOB_ACK = 'furnace/job/ack'
+const MAX_EVENT_BYTES = 64 * 1024
+const MAX_EVENT_TEXT_BYTES = 1024
 
 const dbPath = process.env.SQLITE_PATH || path.join(process.cwd(), 'data', 'furnace.db')
 const schemaPath = path.join(process.cwd(), 'data', 'schema.sql')
@@ -70,6 +73,13 @@ const insertSession = db.prepare(`
   ON CONFLICT(job_id) DO NOTHING
 `)
 
+const push = completionPush(db)
+const storeSession = db.transaction((row, event) => {
+  const result = insertSession.run(row)
+  if (result.changes) push.enqueue(row, event)
+  return result
+})
+
 function toInt(value, fallback = 0) {
   const n = Number(value)
   return Number.isFinite(n) ? Math.trunc(n) : fallback
@@ -81,21 +91,27 @@ function toNumberOrNull(value) {
   return Number.isFinite(n) ? n : null
 }
 
-function toStringOrNull(value) {
+function toStringOrNull(value, field) {
   if (value === undefined || value === null) return null
-  const s = String(value).trim()
+  if (typeof value !== 'string' || Buffer.byteLength(value) > MAX_EVENT_TEXT_BYTES || value.includes('\0')) {
+    throw new Error(`invalid ${field}`)
+  }
+  const s = value.trim()
   return s.length > 0 ? s : null
 }
 
 function normalizeEvent(event) {
-  const jobId = toStringOrNull(event.jobId)
+  if (!event || typeof event !== 'object' || Array.isArray(event)) {
+    throw new Error('invalid job event')
+  }
+  const jobId = toStringOrNull(event.jobId, 'jobId')
   if (!jobId) throw new Error('missing jobId')
 
   const targetTemp = toNumberOrNull(event.targetTemp)
   if (targetTemp === null) throw new Error('missing targetTemp')
 
-  const completionReason = toStringOrNull(event.completionReason) || 'timerComplete'
-  const status = toStringOrNull(event.status) || 'success'
+  const completionReason = toStringOrNull(event.completionReason, 'completionReason') || 'timerComplete'
+  const status = toStringOrNull(event.status, 'status') || 'success'
 
   const now = Math.floor(Date.now() / 1000)
   const finishedAt = toInt(event.finishedAt, 0) || now
@@ -104,7 +120,7 @@ function normalizeEvent(event) {
 
   return {
     job_id: jobId,
-    device_id: toStringOrNull(event.deviceId) || 'unknown',
+    device_id: toStringOrNull(event.deviceId, 'deviceId') || 'unknown',
     started_at: startedAt,
     finished_at: finishedAt,
     target_temp: targetTemp,
@@ -116,9 +132,9 @@ function normalizeEvent(event) {
     total_duration_sec: totalDurationSec,
     completion_reason: completionReason,
     status,
-    operator_uid: toStringOrNull(event.operatorUid),
-    operator_email: toStringOrNull(event.operatorEmail),
-    firmware_version: toStringOrNull(event.firmware),
+    operator_uid: toStringOrNull(event.operatorUid, 'operatorUid'),
+    operator_email: toStringOrNull(event.operatorEmail, 'operatorEmail'),
+    firmware_version: toStringOrNull(event.firmware, 'firmware'),
     created_at: now,
   }
 }
@@ -159,6 +175,10 @@ client.on('error', (err) => console.error('[logger] mqtt error:', err.message))
 
 client.on('message', (topic, payload) => {
   if (topic !== TOPIC_JOB_COMPLETE) return
+  if (payload.length > MAX_EVENT_BYTES) {
+    console.error('[logger] ignoring oversized job event')
+    return
+  }
 
   let event
   try {
@@ -170,7 +190,7 @@ client.on('message', (topic, payload) => {
 
   try {
     const row = normalizeEvent(event)
-    const result = insertSession.run(row)
+    const result = storeSession(row, event)
 
     if (result.changes > 0) {
       console.log(
@@ -197,6 +217,7 @@ client.on('message', (topic, payload) => {
 })
 
 function shutdown(signal) {
+  push.close()
   console.log(`[logger] ${signal} received, closing...`)
   client.end(false, {}, () => {
     db.close()

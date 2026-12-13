@@ -106,6 +106,7 @@ export default function HistoryPage() {
   const [rows, setRows] = useState<DryingSession[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [offset, setOffset] = useState(0)
 
@@ -196,7 +197,8 @@ export default function HistoryPage() {
   }
 
   const exportCsv = async () => {
-    if (!user) return
+    if (!user || exporting) return
+    setExporting(true)
     setError(null)
 
     try {
@@ -212,7 +214,13 @@ export default function HistoryPage() {
         headers: { Authorization: `Bearer ${token}` },
       })
 
-      if (!res.ok) throw new Error('Gagal membuat file CSV.')
+      if (!res.ok) {
+        if (res.status === 422 || res.status === 429) {
+          const { error } = await res.json()
+          throw new Error(error)
+        }
+        throw new Error('Gagal membuat file CSV.')
+      }
 
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
@@ -225,6 +233,8 @@ export default function HistoryPage() {
       URL.revokeObjectURL(url)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal membuat file CSV.')
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -296,10 +306,11 @@ export default function HistoryPage() {
             </button>
             <button
               onClick={exportCsv}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-brand-600 text-white hover:bg-brand-700"
+              disabled={exporting}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
-              Export CSV
+              {exporting ? 'Membuat CSV...' : 'Export CSV'}
             </button>
           </div>
         </div>

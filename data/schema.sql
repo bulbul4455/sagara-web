@@ -30,8 +30,28 @@ CREATE TABLE IF NOT EXISTS drying_sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_finished_at
   ON drying_sessions(finished_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_sessions_history_date
+  ON drying_sessions(COALESCE(finished_at, created_at) DESC);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_status
   ON drying_sessions(status);
 
+CREATE INDEX IF NOT EXISTS idx_sessions_history_status_date
+  ON drying_sessions(status, COALESCE(finished_at, created_at) DESC);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_device
   ON drying_sessions(device_id, finished_at DESC);
+
+CREATE TABLE IF NOT EXISTS mobile_tokens (
+  token TEXT PRIMARY KEY,
+  uid TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mobile_tokens_uid ON mobile_tokens(uid);
+
+CREATE TABLE IF NOT EXISTS completion_push (
+  job_id TEXT NOT NULL,
+  token TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(job_id, token)
+);

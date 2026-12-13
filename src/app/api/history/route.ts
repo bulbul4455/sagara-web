@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyAuth } from '@/lib/auth-middleware'
+import { getDb } from '@/lib/db'
 import { listSessions, parseHistoryFilters } from '@/lib/history-query'
 
 export const runtime = 'nodejs'
@@ -15,6 +16,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const jobId = req.nextUrl.searchParams.get('jobId')
+    if (jobId) {
+      const row = getDb().prepare('SELECT * FROM drying_sessions WHERE job_id = ?').get(jobId)
+      return NextResponse.json({ data: row ? [row] : [], total: row ? 1 : 0, limit: 1, offset: 0 })
+    }
     const filters = parseHistoryFilters(req)
     const { rows, total } = listSessions(filters)
 

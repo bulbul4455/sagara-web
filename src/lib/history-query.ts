@@ -11,6 +11,7 @@ export interface HistoryFilters {
 }
 
 const MAX_LIMIT = 200
+export const MAX_EXPORT_FIELD_BYTES = 16 * 1024
 
 function toEpoch(value: string | null): number | null {
   if (!value) return null
@@ -86,16 +87,34 @@ export function listSessions(filters: HistoryFilters) {
   return { rows, total: total.total }
 }
 
-export function exportSessions(filters: HistoryFilters) {
+export function exportSessions(filters: HistoryFilters, maxRows: number) {
   const db = getDb()
   const where = buildWhere(filters)
 
+  // Read one extra byte/row so export can reject oversized results without loading them whole.
   return db
     .prepare(
-      `SELECT *
+      `SELECT started_at, finished_at, target_temp, temp_min, temp_max, temp_avg,
+              timer_duration_sec, total_duration_sec,
+              CAST(substr(CAST(status AS BLOB), 1, @fieldBytes) AS TEXT) AS status,
+              CAST(substr(CAST(completion_reason AS BLOB), 1, @fieldBytes) AS TEXT) AS completion_reason,
+              CAST(substr(CAST(operator_email AS BLOB), 1, @fieldBytes) AS TEXT) AS operator_email,
+              CAST(substr(CAST(device_id AS BLOB), 1, @fieldBytes) AS TEXT) AS device_id,
+              CAST(substr(CAST(job_id AS BLOB), 1, @fieldBytes) AS TEXT) AS job_id
        FROM drying_sessions
        ${where.sql}
-       ORDER BY COALESCE(finished_at, created_at) DESC`
+       ORDER BY COALESCE(finished_at, created_at) DESC
+       LIMIT @limit`
     )
-    .all(where.params) as DryingSession[]
+    .iterate({
+      ...where.params,
+      limit: maxRows + 1,
+      fieldBytes: MAX_EXPORT_FIELD_BYTES + 1,
+    }) as IterableIterator<HistoryExportRow>
 }
+
+export type HistoryExportRow = Pick<DryingSession,
+  | 'started_at' | 'finished_at' | 'target_temp' | 'temp_min' | 'temp_max' | 'temp_avg'
+  | 'timer_duration_sec' | 'total_duration_sec' | 'status' | 'completion_reason'
+  | 'operator_email' | 'device_id' | 'job_id'
+>
