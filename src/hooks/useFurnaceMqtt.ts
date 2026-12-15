@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Alarm, CommandAck, Telemetry } from '@/types/telemetry'
+import { isLiveSample, TELEMETRY_TIMEOUT_MS } from '@/types/telemetry'
 
 // ---------------------------------------------------------------------------
 // Topic convention (shared with furnace_esp32.ino)
@@ -148,8 +149,9 @@ function actionLabel(action: CommandAction): string {
  */
 export function useFurnaceMqtt() {
   const [brokerState, setBrokerState] = useState<BrokerState>('connecting')
-  const [esp32Online, setEsp32Online] = useState(false)
   const [telemetry, setTelemetry] = useState<Telemetry | null>(null)
+  const esp32Online = telemetry !== null && brokerState === 'connected'
+  const liveUntil = useRef(0)
   const [alarms, setAlarms] = useState<Alarm[]>([])
   const [pendingCommand, setPendingCommandState] = useState<PendingCommand | null>(null)
   const [feedback, setFeedback] = useState<CommandFeedback | null>(null)
@@ -180,6 +182,10 @@ export function useFurnaceMqtt() {
 
     const client = clientRef.current
     if (!client?.connected) return
+    if (Date.now() >= liveUntil.current) {
+      queueRef.current = []
+      return
+    }
 
     const next = queueRef.current.shift()
     if (!next) return
@@ -234,6 +240,18 @@ export function useFurnaceMqtt() {
   // -------------------------------------------------------------------------
   useEffect(() => {
     let cancelled = false
+    let expiry: ReturnType<typeof setTimeout>
+    function clearSample() {
+      clearTimeout(expiry)
+      liveUntil.current = 0
+      queueRef.current = []
+      setTelemetry(null)
+      setAwaitingStartTelemetry(false)
+    }
+    function checkOnWake() {
+      if (Date.now() >= liveUntil.current) clearSample()
+    }
+    document.addEventListener('visibilitychange', checkOnWake)
 
     const connect = async () => {
       try {
@@ -275,14 +293,12 @@ export function useFurnaceMqtt() {
           ],
           { qos: 1 }
         )
-        // Flush commands that were queued while the broker link was down.
-        pumpRef.current()
       })
 
       // Heartbeat publishing: every 10 seconds when connected and ESP32 is online
       heartbeatIntervalRef.current = setInterval(() => {
         const client = clientRef.current
-        if (client?.connected && esp32Online) {
+        if (client?.connected && Date.now() < liveUntil.current) {
           client.publish(
             TOPICS.heartbeat,
             JSON.stringify({ timestamp: Date.now(), source: 'dashboard' }),
@@ -297,14 +313,13 @@ export function useFurnaceMqtt() {
 
       client.on('close', () => {
         if (cancelled) return
-        // Only the browser <-> broker link is down. The ESP32 may still be
-        // running; its real state comes from the retained `furnace/status`
-        // message, so do NOT force esp32Online to false here.
+        clearSample()
         setBrokerState('disconnected')
       })
 
       client.on('offline', () => {
         if (cancelled) return
+        clearSample()
         setBrokerState('disconnected')
       })
 
@@ -313,7 +328,7 @@ export function useFurnaceMqtt() {
         setConnectionError(err?.message || 'MQTT connection error')
       })
 
-      client.on('message', (topic: string, payload: Uint8Array) => {
+      client.on('message', (topic: string, payload: Uint8Array, packet?: { retain?: boolean }) => {
         if (cancelled) return
 
         let data: any
@@ -325,13 +340,18 @@ export function useFurnaceMqtt() {
         }
 
         if (topic === TOPICS.telemetry) {
-          setTelemetry(data as Telemetry)
+          if (packet?.retain || !client.connected || !isLiveSample(data)) return
+          clearTimeout(expiry)
+          liveUntil.current = Date.now() + TELEMETRY_TIMEOUT_MS
+          expiry = setTimeout(clearSample, TELEMETRY_TIMEOUT_MS)
+          setTelemetry(data)
           setAwaitingStartTelemetry(false)
           return
         }
 
         if (topic === TOPICS.status) {
-          setEsp32Online(Boolean(data?.online))
+          // A retained online flag can outlive a power or WiFi outage.
+          if (data?.online === false) clearSample()
           return
         }
 
@@ -379,6 +399,10 @@ export function useFurnaceMqtt() {
 
     return () => {
       cancelled = true
+      clearTimeout(expiry)
+      document.removeEventListener('visibilitychange', checkOnWake)
+      liveUntil.current = 0
+      queueRef.current = []
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current)
         heartbeatIntervalRef.current = null
@@ -404,6 +428,11 @@ export function useFurnaceMqtt() {
           type: 'error',
           message: 'MQTT belum terhubung ke broker. Perintah tidak dikirim.',
         })
+        return false
+      }
+
+      if (Date.now() >= liveUntil.current) {
+        setFeedback({ type: 'error', message: 'Data ESP32 belum tersedia. Perintah tidak dikirim.' })
         return false
       }
 

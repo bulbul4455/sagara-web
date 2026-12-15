@@ -22,11 +22,11 @@ export default function LandingPage() {
   useEffect(() => {
     const fetchTelemetry = async () => {
       try {
-        const res = await fetch('/api/telemetry/public')
-        if (res.ok) {
-          setTelemetry(await res.json())
-        }
-      } catch {}
+        const res = await fetch('/api/telemetry/public', { cache: 'no-store', signal: AbortSignal.timeout(2800) })
+        setTelemetry(res.ok ? await res.json() : null)
+      } catch {
+        setTelemetry(null)
+      }
     }
 
     fetchTelemetry()
@@ -34,9 +34,9 @@ export default function LandingPage() {
     return () => clearInterval(interval)
   }, [])
 
-  const statusText = telemetry?.heaterOn ? 'AKTIF' : 'NONAKTIF'
+  const statusText = !telemetry ? '--' : telemetry.heaterOn ? 'AKTIF' : 'NONAKTIF'
   const processText = 
-    !telemetry ? 'MEMUAT...' :
+    !telemetry ? 'TANPA DATA' :
     telemetry.processState === 'running' ? 'BERJALAN' :
     telemetry.processState === 'paused' ? 'DIJEDA' :
     telemetry.processState === 'idle' ? 'STANDBY' : 
@@ -44,7 +44,7 @@ export default function LandingPage() {
     telemetry.processState === 'stopped' ? 'DIHENTIKAN' :
     telemetry.processState === 'error' ? 'ERROR' :
     String(telemetry.processState).toUpperCase()
-  const modeText = telemetry?.mode === 'web' ? 'Web Control' : 'Manual'
+  const modeText = !telemetry ? '--' : telemetry.mode === 'web' ? 'Web Control' : 'Manual'
 
   return (
     <div className="min-h-screen">
@@ -123,7 +123,7 @@ export default function LandingPage() {
                 {statusText}
               </div>
               <div className="text-white/60 text-sm mt-2">
-                Duty Cycle: {telemetry?.duty?.toFixed(1) || '0'}%
+                Duty Cycle: {telemetry ? `${telemetry.duty.toFixed(1)}%` : '--'}
               </div>
             </div>
             <div className="bg-white/5 backdrop-blur border border-white/10 rounded-2xl p-6">

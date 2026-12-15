@@ -25,6 +25,18 @@ export interface Telemetry {
   timestamp: number
 }
 
+// Firmware sends a sample every 3 s. Its timestamp is uptime, not wall time.
+export const TELEMETRY_TIMEOUT_MS = 12_000
+
+export function isLiveSample(data: any): data is Telemetry {
+  return typeof data?.sensorOk === 'boolean' &&
+    (!data.sensorOk || (Number.isFinite(data.temp) && data.temp !== -999)) &&
+    Number.isFinite(data.targetTemp) && Number.isFinite(data.duty) &&
+    typeof data.heaterOn === 'boolean' && Number.isFinite(data.timestamp) &&
+    (data.mode === 'manual' || data.mode === 'web') &&
+    ['idle', 'running', 'paused', 'complete', 'stopped', 'error'].includes(data.processState)
+}
+
 export interface DeviceStatus {
   online: boolean
 }

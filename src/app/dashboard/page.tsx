@@ -91,7 +91,10 @@ function DashboardContent({ role, user, onSignOut }: any) {
   
   // Sync timer dari telemetri ESP32
   useEffect(() => {
-    if (!telemetry) return
+    if (!telemetry) {
+      setLocalTimerRemaining(null)
+      return
+    }
     
     // Jika timer aktif atau menunggu setpoint, tampilkan countdown
     if (telemetry.timerRemaining >= 0) {
@@ -191,27 +194,25 @@ function DashboardContent({ role, user, onSignOut }: any) {
     const minutes = parseFloat(timerInput)
     const seconds = minutes > 0 ? Math.floor(minutes * 60) : 0
     
-    sendCommand('start', { 
+    if (!telemetry?.sensorOk || !sendCommand('start', {
       targetTemp: target,
       seconds: seconds,
       operatorUid: user?.uid,
       operatorEmail: user?.email,
-    })
+    })) return
     
     showToast(`Memulai pemanasan ke ${target}°C${seconds > 0 ? ` dengan timer ${minutes} menit` : ' (kontinu)'}`, 'info')
   }
 
   const handleResume = () => {
     if (!canRunCommand) return
-    sendCommand('resume')
+    if (!telemetry?.sensorOk || !sendCommand('resume')) return
     showToast('Melanjutkan proses yang dijeda', 'info')
   }
 
   const handleStop = () => {
     if (!canRunCommand) return
     sendCommand('stop')
-    
-    showToast('Proses dihentikan', 'info')
   }
 
   const handleSetTarget = () => {
@@ -273,8 +274,8 @@ function DashboardContent({ role, user, onSignOut }: any) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <ConnectionBadge label={`ESP32 · ${esp32Online ? 'Online' : 'Offline'}`} tone={esp32Online ? 'green' : 'red'} />
-            <ConnectionBadge label={`Sensor Suhu · ${telemetry?.sensorOk ? 'OK' : 'Error'}`} tone={telemetry?.sensorOk ? 'green' : 'red'} />
+            <ConnectionBadge label={`ESP32 · ${esp32Online ? 'Online' : 'Tanpa data'}`} tone={esp32Online ? 'green' : 'amber'} />
+            <ConnectionBadge label={`Sensor Suhu · ${!telemetry ? 'Belum diketahui' : telemetry.sensorOk ? 'OK' : 'Error'}`} tone={!telemetry ? 'amber' : telemetry.sensorOk ? 'green' : 'red'} />
             <ConnectionBadge
               label={`MQTT ${brokerConnected ? 'Connected' : brokerState === 'connecting' ? 'Connecting…' : 'Disconnected'}`}
               tone={brokerConnected ? 'green' : brokerState === 'connecting' ? 'amber' : 'red'}
@@ -283,6 +284,12 @@ function DashboardContent({ role, user, onSignOut }: any) {
           </div>
         </div>
 
+        {!telemetry && (
+          <div role="status" className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <strong>Status pemanas belum diketahui.</strong> Pemanas mungkin masih aktif.
+            {' '}{brokerConnected ? 'Belum ada data terbaru dari ESP32. Periksa WiFi alat.' : 'Menunggu koneksi MQTT.'}
+          </div>
+        )}
         {feedback && (
           <div
             role="status"
@@ -326,7 +333,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
             <h2 className="text-lg font-medium">Timer Pengeringan</h2>
             <div className="flex flex-1 flex-wrap items-center justify-between gap-3 pt-5">
                 <div className="text-4xl sm:text-5xl xl:text-6xl font-bold font-sans tabular-nums text-brand-600">
-                  {localTimerRemaining !== null && localTimerRemaining >= 0
+                  {telemetry && localTimerRemaining !== null && localTimerRemaining >= 0
                     ? formatTimerDisplay(localTimerRemaining)
                     : telemetry?.processState === 'running' && telemetry?.timerRemaining === -1
                       ? 'KONTINU'
@@ -334,7 +341,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                   }
                 </div>
               <div>
-                {telemetry?.processState === 'paused' ? (
+                {!telemetry ? <span>Tanpa data</span> : telemetry.processState === 'paused' ? (
                   <div className="px-4 py-2 bg-amber-50 border border-amber-200 text-amber-700 rounded-xl text-sm font-medium">
                     {telemetry?.pauseReason === 'sensor'
                       ? 'Jeda — Sensor Error'
@@ -368,13 +375,13 @@ function DashboardContent({ role, user, onSignOut }: any) {
               </div>
               <div>
                 <h2 className="text-base text-black/60">Duty Cycle SSR</h2>
-                <div className="my-1 text-3xl xl:text-4xl font-bold tabular-nums">{telemetry?.duty?.toFixed(1) || '0.0'}%</div>
-                <div className="text-xs text-black/60">{telemetry?.heaterOn ? 'Heater ON' : 'Heater OFF'}</div>
+                <div className="my-1 text-3xl xl:text-4xl font-bold tabular-nums">{telemetry ? `${telemetry.duty.toFixed(1)}%` : '--'}</div>
+                <div className="text-xs text-black/60">{!telemetry ? 'Tanpa data' : telemetry.heaterOn ? 'Heater ON' : 'Heater OFF'}</div>
               </div>
             </div>
             <div className="grid gap-3">
-              <StatusCard icon={<Gauge className="w-5 h-5" />} label="Status Proses" value={telemetry?.processState || 'idle'} status={getProcessStateStatus(telemetry?.processState)} />
-              <StatusCard icon={<Power className="w-5 h-5" />} label="Heater" value={telemetry?.heaterOn ? 'ON' : 'OFF'} status={telemetry?.heaterOn ? 'info' : 'default'} />
+              <StatusCard icon={<Gauge className="w-5 h-5" />} label="Status Proses" value={telemetry?.processState ?? '--'} status={getProcessStateStatus(telemetry?.processState)} />
+              <StatusCard icon={<Power className="w-5 h-5" />} label="Heater" value={!telemetry ? '--' : telemetry.heaterOn ? 'ON' : 'OFF'} status={telemetry?.heaterOn ? 'info' : 'default'} />
             </div>
           </div>
 
@@ -486,7 +493,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                 {telemetry?.processState === 'paused' ? (
                   <button
                     onClick={handleResume}
-                    disabled={!canRunCommand}
+                    disabled={!canRunCommand || !telemetry?.sensorOk}
                     className="py-3 bg-emerald-600 text-white font-semibold rounded-xl shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
                   >
                     {pendingAction === 'resume' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
@@ -495,7 +502,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                 ) : (
                   <button
                     onClick={handleStart}
-                    disabled={!canRunCommand || heatingLocked}
+                    disabled={!canRunCommand || !telemetry?.sensorOk || heatingLocked}
                     className="py-3 bg-emerald-600 text-white font-semibold rounded-xl shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 flex items-center justify-center gap-2"
                   >
                     {pendingAction === 'start' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Power className="w-5 h-5" />}
@@ -530,7 +537,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
                 <div>
                   <div className="text-xs text-black/60 mb-1">Target Suhu</div>
                   <div className="text-3xl sm:text-5xl font-bold font-sans tabular-nums text-brand-600">
-                    {telemetry?.targetTemp?.toFixed(1) || '0.0'}°C
+                    {telemetry ? `${telemetry.targetTemp.toFixed(1)}°C` : '--'}
                   </div>
                 </div>
               </div>
