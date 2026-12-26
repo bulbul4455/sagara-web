@@ -137,13 +137,36 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Metrics Grid */}
-      <section className="max-w-7xl mx-auto px-6 py-8">
-        {/* MetricCard Grid removed */}
+      <section id="tentang" aria-labelledby="panduan" className="max-w-7xl mx-auto px-6 py-12 scroll-mt-16">
+        <h2 id="panduan" className="text-4xl md:text-5xl font-normal font-serif text-neutral-900 text-center mb-8">Prosedur Penggunaan Alat</h2>
+        <div className="bg-white border border-black/5 rounded-3xl p-5 md:p-8">
+          <div className="grid md:grid-cols-2 gap-7 md:gap-12 text-sm md:text-base leading-relaxed text-neutral-700">
+            <div>
+              <h3 className="text-2xl font-serif text-brand-600 mb-4">Persiapan alat</h3>
+              <ol className="list-decimal pl-6 space-y-3 marker:text-brand-600 marker:font-bold">
+                <li>Pastikan sakelar alat dalam posisi mati dan alat terhubung ke sumber listrik.</li>
+                <li>Buka pintu panel listrik dan naikkan tuas MCB ke posisi <strong>ON</strong>. Jangan sentuh kabel atau terminal listrik.</li>
+                <li>Tutup pintu panel, lalu nyalakan sakelar alat.</li>
+              </ol>
+            </div>
+            <div>
+              <h3 className="text-2xl font-serif text-brand-600 mb-4">Pengaturan pemanasan</h3>
+              <ol start={4} className="list-decimal pl-6 space-y-3 marker:text-brand-600 marker:font-bold">
+                <li>Buka situs web atau aplikasi SAGARA.</li>
+                <li>Masuk dengan akun yang telah diberi akses oleh admin.</li>
+                <li>Pilih <strong>Web Control</strong>. Masukkan suhu target, tekan <strong>Set</strong>, lalu isi durasi pengeringan dalam menit.</li>
+                <li>Periksa kembali suhu dan durasi, lalu tekan <strong>Mulai Pemanasan</strong>.</li>
+              </ol>
+            </div>
+          </div>
+          <aside className="mt-6 rounded-2xl bg-red-50 text-red-900 p-4 text-sm leading-relaxed">
+            <strong>Jika alat bermasalah:</strong> segera tekan tombol <strong>Emergency</strong> pada alat, lalu putuskan aliran listrik dari sumber utama jika aman dilakukan.
+          </aside>
+        </div>
       </section>
 
       {/* Features */}
-      <section id="tentang" className="max-w-7xl mx-auto px-6 py-12">
+      <section className="max-w-7xl mx-auto px-6 py-12">
         <h2 className="text-4xl md:text-5xl font-normal font-serif tracking-normal text-neutral-900 text-center mb-8">Fitur & Sistem Kontrol</h2>
         <div className="grid md:grid-cols-2 gap-6 mb-6">
           <div className="bg-white border border-black/5 rounded-3xl p-8">
@@ -152,7 +175,6 @@ export default function LandingPage() {
             <div className="space-y-3">
               <PhaseItem phase="Pre-heating" desc="Pemanasan bertahap aman" />
               <PhaseItem phase="Constant Drying" desc="Suhu stabil optimal" />
-              <PhaseItem phase="Cooling Phase" desc="Pendinginan terkontrol" />
             </div>
           </div>
           <div className="bg-white border border-black/5 rounded-3xl p-8">
@@ -165,10 +187,10 @@ export default function LandingPage() {
         </div>
         <div className="bg-white border border-black/5 rounded-3xl p-8">
           <TrendingUp className="w-10 h-10 text-brand-600 mb-4" />
-          <h3 className="text-2xl font-normal font-serif mb-4">Automasi & Notifikasi</h3>
+          <h3 className="text-2xl font-normal font-serif mb-4">Peringatan & Notifikasi</h3>
           <p className="text-black/60">
-            Integrasi MQTT untuk kendali jarak jauh, notifikasi real-time bila terjadi 
-            overheat atau error sensor, serta automasi pemutus darurat untuk keamanan maksimal.
+            Saat terhubung ke alat, dasbor web menampilkan peringatan jika suhu terlalu tinggi atau sensor bermasalah.
+            Operator yang memulai pemanasan dapat mengaktifkan notifikasi di aplikasi Android untuk mengetahui saat timer selesai.
           </p>
         </div>
       </section>
@@ -176,11 +198,10 @@ export default function LandingPage() {
       {/* Process Steps */}
       <section className="max-w-7xl mx-auto px-6 py-12">
         <h2 className="text-4xl md:text-5xl font-normal font-serif tracking-normal text-neutral-900 text-center mb-8">Alur Pengeringan Genteng</h2>
-        <div className="grid md:grid-cols-4 gap-6">
-          <StepCard num="1" title="Pemuatan" desc="Loading batch genteng ke chamber" />
-          <StepCard num="2" title="Ramping" desc="Pemanasan bertahap ke target" />
-          <StepCard num="3" title="Holding" desc="Maintenance suhu optimal" />
-          <StepCard num="4" title="Cooling" desc="Pendinginan aman anti retak" />
+        <div className="grid md:grid-cols-3 gap-6">
+          <StepCard num="1" title="Pemuatan" desc="Masukkan genteng ke ruang pengering." />
+          <StepCard num="2" title="Pemanasan" desc="Alat menaikkan suhu hingga mencapai target." />
+          <StepCard num="3" title="Pengeringan" desc="Timer mulai menghitung mundur saat suhu target tercapai." />
         </div>
       </section>
 
