@@ -544,6 +544,7 @@ function DashboardContent({ role, user, onSignOut }: any) {
 
               {/* Chart */}
               <TempChart 
+                userId={user.uid}
                 currentTemp={telemetry?.sensorOk ? telemetry.temp : null}
                 sampleTime={telemetry?.timestamp}
                 targetTemp={telemetry?.targetTemp || 0}
@@ -617,17 +618,35 @@ function getProcessStateStatus(state?: string) {
   return 'default'
 }
 
-function TempChart({ currentTemp, targetTemp, sampleTime }: { currentTemp: number | null; targetTemp: number; sampleTime?: number }) {
-  const [history, setHistory] = useState<{ time: number; temp: number }[]>([])
+const windowMs = 30 * 60_000
+type ChartPoint = { time: number; temp: number }
+
+function TempChart({ userId, currentTemp, targetTemp, sampleTime }: { userId: string; currentTemp: number | null; targetTemp: number; sampleTime?: number }) {
+  const [history, setHistory] = useState<ChartPoint[]>([])
   const [now, setNow] = useState(Date.now)
-  const windowMs = 60_000
+  const storageKey = `sagara:chart:${userId}`
+  const samples = useRef<ChartPoint[]>([])
+
+  useEffect(() => {
+    const time = Date.now()
+    samples.current = []
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) || '[]')
+      if (Array.isArray(saved)) samples.current = saved.filter(p =>
+        Number.isFinite(p?.temp) && Number.isFinite(p.time) && p.time >= time - windowMs && p.time <= time)
+    } catch { /* Grafik tetap berjalan jika penyimpanan tab tidak tersedia. */ }
+    setHistory(samples.current)
+  }, [storageKey])
 
   useEffect(() => {
     if (currentTemp === null) return
     const time = Date.now()
     setNow(time)
-    setHistory(prev => [...prev.filter(point => point.time > time - windowMs), { time, temp: currentTemp }])
-  }, [currentTemp, sampleTime])
+    samples.current = [...samples.current.filter(p => p.time >= time - windowMs), { time, temp: currentTemp }]
+    setHistory(samples.current)
+    try { sessionStorage.setItem(storageKey, JSON.stringify(samples.current)) }
+    catch { /* Gunakan data dalam memori saja. */ }
+  }, [currentTemp, sampleTime, storageKey])
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000)
@@ -651,24 +670,19 @@ function TempChart({ currentTemp, targetTemp, sampleTime }: { currentTemp: numbe
     return padding.top + chartHeight - normalized * chartHeight
   }
 
-  const pathData = visible
-    .map(({ time, temp }, i) => {
-      const x = xScale(time)
-      const y = yScale(temp)
-      return i === 0 ? `M ${x} ${y}` : `L ${x} ${y}`
-    })
-    .join(' ')
-
+  // Jangan tarik garis melintasi periode tanpa telemetri.
+  const segments: ChartPoint[][] = []
+  visible.forEach((point, i) => {
+    if (!i || point.time - visible[i - 1].time > 12_000) segments.push([])
+    segments[segments.length - 1].push(point)
+  })
   const latest = visible[visible.length - 1]
-  const areaData = latest
-    ? `${pathData} L ${xScale(latest.time)} ${padding.top + chartHeight} L ${xScale(visible[0].time)} ${padding.top + chartHeight} Z`
-    : ''
 
   const targetY = yScale(targetTemp)
 
   return (
     <div className="flex flex-1 items-center w-full overflow-hidden">
-      <svg role="img" aria-label="Grafik suhu dalam 60 detik terakhir" viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
+      <svg role="img" aria-label="Grafik suhu dalam 30 menit terakhir" viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
         <defs>
           <linearGradient id="tempGradient" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stopColor="#FF4D00" stopOpacity="0.3" />
@@ -704,23 +718,15 @@ function TempChart({ currentTemp, targetTemp, sampleTime }: { currentTemp: numbe
           opacity="0.6"
         />}
 
-        {/* Area fill */}
-        {areaData && (
-          <path
-            d={areaData}
-            fill="url(#tempGradient)"
-          />
-        )}
-
-        {/* Line */}
-        <path
-          d={pathData}
-          fill="none"
-          stroke="#FF4D00"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {segments.map(points => {
+          const line = 'M' + points.map(p => `${xScale(p.time)},${yScale(p.temp)}`).join(' L')
+          const bottom = padding.top + chartHeight
+          const area = `${line} L${xScale(points[points.length - 1].time)},${bottom} L${xScale(points[0].time)},${bottom} Z`
+          return <g key={points[0].time}>
+            <path d={area} fill="url(#tempGradient)" />
+            <path d={line} fill="none" stroke="#FF4D00" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+        })}
 
         {/* Current point */}
         {latest && (
@@ -742,10 +748,12 @@ function TempChart({ currentTemp, targetTemp, sampleTime }: { currentTemp: numbe
           {minTemp.toFixed(0)}°
         </text>
 
-        {/* X-axis label */}
-        <text x={width / 2} y={height - 5} textAnchor="middle" fontSize="10" fill="#666">
-          Waktu (60 detik terakhir)
-        </text>
+        {[30, 20, 10, 0].map(minutes => (
+          <text key={minutes} x={xScale(now - minutes * 60_000)} y={height - 7}
+            textAnchor={minutes === 0 ? 'end' : 'middle'} fontSize="12" fill="#555">
+            {minutes ? `−${minutes} mnt` : 'Sekarang'}
+          </text>
+        ))}
       </svg>
     </div>
   )

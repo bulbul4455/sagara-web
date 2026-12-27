@@ -61,10 +61,13 @@ function formatDate(epoch: number | null): string {
   return dateFormatter.format(new Date(epoch * 1000))
 }
 
-function formatMinutes(seconds: number | null): string {
-  if (!seconds || seconds <= 0) return '—'
-  const minutes = seconds / 60
-  return `${numberFormatter.format(minutes)} mnt`
+function formatDuration(seconds: number | null): string {
+  if (seconds === null || seconds < 0 || !Number.isFinite(seconds)) return '—'
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const rest = seconds % 60
+  return [hours && `${hours} jam`, minutes && `${minutes} menit`, rest && `${rest} detik`]
+    .filter(Boolean).join(' ') || '0 detik'
 }
 
 function formatTemp(value: number | null): string {
@@ -429,10 +432,10 @@ export default function HistoryPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                        {formatMinutes(row.timer_duration_sec)}
+                        {row.timer_duration_sec ? formatDuration(row.timer_duration_sec) : '—'}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                        {formatMinutes(row.total_duration_sec)}
+                        {formatDuration(row.total_duration_sec)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span
